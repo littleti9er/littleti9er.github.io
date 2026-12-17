@@ -1,0 +1,1503 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>view3-v8 — 左欄模組／sys.modules、中欄各 __dict__、右欄函式與容器、箭頭精準指入標題左側</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #f8fafc;
+      --ink: #0f172a;
+      --step-bg: #fef08a;
+      --step-bd: #eab308;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+    }
+    code, pre, .font-mono {
+      font-family: "JetBrains Mono", "Noto Sans TC", monospace;
+    }
+    .canvas-stage {
+      position: relative;
+      border: 3px solid #0f172a;
+      border-radius: 0.5rem;
+      background: #ffffff;
+      padding: 1.1rem;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+      overflow: hidden;
+    }
+    .svg-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 20;
+    }
+    .dict-box {
+      border: 2px solid #334155;
+      border-radius: 0.375rem;
+      padding: 0.6rem 0.7rem;
+      background: #ffffff;
+      transition: opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+      position: relative;
+      z-index: 5;
+    }
+    .dict-box.dimmed {
+      opacity: 0.42;
+      border-style: dashed;
+    }
+    .dict-box.active-box {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+    }
+    .frame-box {
+      border: 2.5px solid #059669;
+      border-radius: 0.375rem;
+      padding: 0.6rem 0.7rem;
+      background: #ffffff;
+      box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.12);
+      position: relative;
+      z-index: 5;
+    }
+    .heap-card {
+      border: 1.5px solid #475569;
+      border-radius: 0.375rem;
+      padding: 0.55rem 0.68rem;
+      background: #ffffff;
+      position: relative;
+      z-index: 5;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .heap-card.highlighted {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.25);
+    }
+    .slot-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.24rem 0.42rem;
+      border-radius: 0.25rem;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 0.72rem;
+    }
+    .slot-row:last-child { border-bottom: none; }
+
+    .key-box {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #475569;
+      border-radius: 0.25rem;
+      padding: 0.1rem 0.42rem;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 600;
+      font-size: 0.7rem;
+      display: inline-block;
+    }
+    .attr-box {
+      background: #ffffff;
+      color: #0369a1;
+      border: 1px solid #0284c7;
+      border-radius: 0.25rem;
+      padding: 0.1rem 0.42rem;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 600;
+      font-size: 0.7rem;
+      display: inline-block;
+    }
+    /* 虛框、不塗色：物件本身不在這裡（如 list） */
+    .ghost-box {
+      background: transparent;
+      color: #334155;
+      border: 1.25px dashed #64748b;
+      border-radius: 0.25rem;
+      padding: 0.1rem 0.42rem;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.7rem;
+      display: inline-block;
+    }
+
+    /* 淡色系括號來源標記 */
+    .origin-tag {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.65rem;
+      padding: 0.08rem 0.36rem;
+      border-radius: 0.25rem;
+      display: inline-block;
+      line-height: 1.25;
+    }
+    .origin-main {
+      background: #eff6ff;
+      color: #475569;
+      border: 1px solid #bfdbfe;
+    }
+    .origin-gen {
+      background: #f5f3ff;
+      color: #5b527a;
+      border: 1px solid #ddd6fe;
+    }
+    .origin-ex {
+      background: #ecfdf5;
+      color: #3f6255;
+      border: 1px solid #a7f3d0;
+    }
+
+    /* 純粹的指標圓點 ● */
+    .ptr-dot-btn {
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      border: 2px solid currentColor;
+      background: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      flex-shrink: 0;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    .ptr-dot-btn::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: currentColor;
+    }
+    .ptr-dot-btn:hover {
+      transform: scale(1.2);
+      background: currentColor;
+    }
+    .dot-fn { color: #059669; }
+    .dot-dict { color: #7c3aed; }
+    .dot-mod { color: #0284c7; }
+    .dot-ptr { color: #2563eb; }
+
+    .code-row {
+      display: grid;
+      grid-template-columns: 2.1rem 1.2rem 1fr;
+      align-items: center;
+      padding: 0.28rem 0.65rem;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      border-left: 3px solid transparent;
+    }
+    .code-row.now {
+      background: var(--step-bg);
+      border-left-color: var(--step-bd);
+      font-weight: 600;
+    }
+    .code-row.paused {
+      background: #eff6ff;
+      border-left-color: #60a5fa;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-[1540px] mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="px-2 py-0.5 text-xs font-mono font-bold rounded bg-slate-900 text-white">view3-v8</span>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900">
+            CPython 執行空間視覺化（左欄模組與 sys.modules・中欄各 __dict__・右欄函式與容器）
+          </h1>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-medium">
+            箭頭精準指入標題左側・精簡鍵列標籤
+          </span>
+        </div>
+        <p class="text-xs text-slate-500 mt-0.5">
+          最左欄放模組與 sys.modules 字典；中間欄放各 __dict__；右欄放函式與容器物件；箭頭一律指到「變數表示」字樣左側
+        </p>
+      </div>
+
+      <nav aria-label="程式碼檔案" class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
+        <button id="tab-new_test" type="button" onclick="switchTab('new_test')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-medium cursor-pointer transition">
+          <span id="dot-new_test" class="inline-block w-2 h-2 rounded-full mr-1"></span>new_test.py
+        </button>
+        <button id="tab-generator" type="button" onclick="switchTab('generator')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-medium cursor-pointer transition">
+          <span id="dot-generator" class="inline-block w-2 h-2 rounded-full mr-1"></span>generator.py
+        </button>
+        <button id="tab-example_9_to_14" type="button" onclick="switchTab('example_9_to_14')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-medium cursor-pointer transition">
+          <span id="dot-example_9_to_14" class="inline-block w-2 h-2 rounded-full mr-1"></span>example_9_to_14.py
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <section class="max-w-[1540px] w-full mx-auto px-4 sm:px-6 pt-4">
+    <div class="bg-white border border-slate-200 rounded-xl p-3.5 sm:px-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div class="space-y-0.5 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="step-badge" class="text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"></span>
+          <span id="step-title" class="text-sm font-bold text-slate-900"></span>
+        </div>
+        <p id="step-desc" class="text-xs sm:text-sm text-slate-600"></p>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0 flex-wrap">
+        <span id="step-counter" class="text-xs font-mono font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-lg"></span>
+        <button id="btn-prev" type="button" onclick="prevStep()" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+          ← 上一步
+        </button>
+        <button id="btn-next" type="button" onclick="nextStep()" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white border border-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+          下一步 →
+        </button>
+        <button id="btn-reset" type="button" onclick="resetStep()" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer">
+          重設
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <main class="max-w-[1540px] w-full mx-auto px-4 sm:px-6 py-4 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+    <section class="lg:col-span-3 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+      <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+        <span id="code-file-label" class="text-xs font-bold font-mono text-slate-800"></span>
+        <span id="code-exec-badge" class="text-[11px] font-mono px-2 py-0.5 rounded border"></span>
+      </div>
+      <div id="code-box" class="py-2 overflow-x-auto bg-white"></div>
+
+      <div class="p-3.5 bg-slate-50 border-t border-slate-200 space-y-2">
+        <div class="text-xs font-bold text-slate-800">CPython 指標與記憶體說明</div>
+        <p id="step-explain" class="text-xs text-slate-700 leading-relaxed"></p>
+        <div id="step-note" class="text-xs bg-amber-50/90 text-amber-950 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed"></div>
+      </div>
+    </section>
+
+    <section class="lg:col-span-9">
+      <div class="mb-1.5 px-1 flex items-center justify-between gap-2 flex-wrap">
+        <h2 class="text-sm sm:text-base font-bold tracking-wide text-slate-800">
+          專屬於 <code class="text-slate-900">python new_test.py</code> 執行時的空間
+        </h2>
+        <span class="text-[11px] font-mono text-slate-500">
+          ● 為指標；箭頭指到「變數表示」字樣左側；虛框代表物件不在該處
+        </span>
+      </div>
+
+      <!-- 三欄布局：左欄（sys、sys.modules、builtins、__main__、後續模組），中欄（各 __dict__），右欄（函式與容器） -->
+      <div id="canvas-stage" class="canvas-stage space-y-4">
+        <svg id="arrow-svg" class="svg-overlay">
+          <defs></defs>
+          <g id="arrow-layer"></g>
+        </svg>
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-7 items-start">
+          <!-- 最左欄（4 欄）：<module 'sys'>、sys.modules 獨立 dict 框、<module 'builtins'>、<module '__main__'>、後續模組 -->
+          <div class="xl:col-span-4 space-y-3 font-mono text-[11px]">
+            <div id="target-sys" class="heap-card space-y-1.5" style="border-width: 2px; border-color: #2563eb;">
+              <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                <span id="anchor-target-sys" class="font-bold text-slate-900 text-xs">&lt;module 'sys'&gt;</span>
+                <span class="text-[10px] font-mono text-slate-500">module</span>
+              </div>
+              <div class="space-y-1">
+                <div class="slot-row"
+                     onmouseenter="setFocus('target-sys-modules-dict', 'arrow-dot-sys-modules', true)"
+                     onmouseleave="setFocus('target-sys-modules-dict', 'arrow-dot-sys-modules', false)">
+                  <span class="attr-box">modules</span>
+                  <button id="dot-sys-modules" type="button" class="ptr-dot-btn dot-dict" aria-label="指標"></button>
+                </div>
+                <div class="slot-row">
+                  <span class="attr-box">path</span>
+                  <span class="ghost-box">list</span>
+                </div>
+                <div class="slot-row">
+                  <span class="attr-box">argv</span>
+                  <span class="ghost-box">list</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- (sys.modules) 獨立 dict 框 -->
+            <div id="target-sys-modules-dict" class="dict-box space-y-1.5">
+              <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                <span id="anchor-target-sys-modules-dict" class="origin-tag origin-main">(sys.modules)</span>
+                <span class="text-[10px] font-mono text-slate-700 border border-slate-300 px-1.5 py-0.2 rounded">dict</span>
+              </div>
+              <div id="sys-modules-rows" class="space-y-1 text-xs"></div>
+            </div>
+
+            <!-- 實線 <module 'builtins'> -->
+            <div id="target-mod-builtins" class="heap-card space-y-1.5">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-1">
+                <span id="anchor-target-mod-builtins" class="font-bold text-slate-900 text-xs">&lt;module 'builtins'&gt;</span>
+                <span class="text-[10px] font-mono text-slate-500">module</span>
+              </div>
+              <div class="space-y-1">
+                <div class="slot-row">
+                  <span class="attr-box">__name__</span>
+                  <span class="key-box">'builtins'</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 實線 <module '__main__'> -->
+            <div id="target-mod-main" class="heap-card space-y-1.5">
+              <div class="flex items-center justify-between border-b border-slate-100 pb-1">
+                <span id="anchor-target-mod-main" class="font-bold text-slate-900 text-xs">&lt;module '__main__'&gt;</span>
+                <span class="text-[10px] font-mono text-slate-500">module</span>
+              </div>
+              <div class="space-y-1">
+                <div class="slot-row"
+                     onmouseenter="setFocus('dict-main', 'arrow-dot-main-dict', true)"
+                     onmouseleave="setFocus('dict-main', 'arrow-dot-main-dict', false)">
+                  <span class="attr-box">__dict__</span>
+                  <button id="dot-main-dict" type="button" class="ptr-dot-btn dot-dict" aria-label="指標"></button>
+                </div>
+              </div>
+            </div>
+
+            <div id="left-extra-modules" class="space-y-2.5"></div>
+          </div>
+
+          <!-- 中間欄（4 欄）：(__main__.__dict__)、(generator.__dict__)、(example_9_to_14.__dict__) -->
+          <div class="xl:col-span-4 space-y-3">
+            <div id="dict-main" class="dict-box">
+              <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-200">
+                <span id="anchor-dict-main" class="origin-tag origin-main">(__main__.__dict__)</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-300 text-slate-700">
+                  dict
+                </span>
+              </div>
+              <div id="main-dict-items" class="space-y-1 text-xs"></div>
+            </div>
+
+            <div id="dict-generator" class="dict-box">
+              <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-200">
+                <span id="anchor-dict-generator" class="origin-tag origin-gen">(generator.__dict__)</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-300 text-slate-700">
+                    dict
+                  </span>
+                  <span id="gen-status-tag" class="text-[10px] font-mono px-1.5 py-0.5 rounded border"></span>
+                </div>
+              </div>
+              <div id="generator-dict-items" class="space-y-1 text-xs"></div>
+            </div>
+
+            <div id="dict-example" class="dict-box">
+              <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-200">
+                <span id="anchor-dict-example" class="origin-tag origin-ex">(example_9_to_14.__dict__)</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-300 text-slate-700">
+                    dict
+                  </span>
+                  <span id="ex-status-tag" class="text-[10px] font-mono px-1.5 py-0.5 rounded border"></span>
+                </div>
+              </div>
+              <div id="example-dict-items" class="space-y-1 text-xs"></div>
+            </div>
+          </div>
+
+          <!-- 右欄（4 欄）：函式物件與容器 dict / list -->
+          <div class="xl:col-span-4 space-y-3 font-mono text-[11px]">
+            <div id="right-heap-box" class="space-y-2.5"></div>
+          </div>
+        </div>
+
+        <!-- 下方 Frame 區 -->
+        <div id="frames-section" class="space-y-2 pt-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs sm:text-sm font-bold font-mono text-emerald-900">
+              frame（● 為指標，箭頭指入目標）
+            </span>
+            <span id="active-frame-count" class="text-[11px] font-mono text-slate-500"></span>
+          </div>
+          <div id="frames-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const CODE_FILES = {
+      new_test: {
+        label: "new_test.py",
+        lines: [
+          "from generator import export_exam_html_pair",
+          "counts = {'ex9': 1}",
+          "q_file, a_file = export_exam_html_pair(counts)"
+        ]
+      },
+      generator: {
+        label: "generator.py",
+        lines: [
+          "import example_9_to_14",
+          "GENERATORS = {'ex9': example_9_to_14.gen_example_9}",
+          "def export_exam_html_pair(counts):",
+          "    fn = GENERATORS['ex9']",
+          "    return fn(counts['ex9'])"
+        ]
+      },
+      example_9_to_14: {
+        label: "example_9_to_14.py",
+        lines: [
+          "def _helper():",
+          "    return 'svg_data'",
+          "def gen_example_9(n=1):",
+          "    return [_helper()]"
+        ]
+      }
+    };
+
+    const ALL_SYS_MOD_ENTRIES = [
+      { key: "'sys'", dotId: "dot-sysm-sys", dotClass: "dot-mod", targetId: "target-sys", anchorId: "anchor-target-sys" },
+      { key: "'builtins'", dotId: "dot-sysm-builtins", dotClass: "dot-mod", targetId: "target-mod-builtins", anchorId: "anchor-target-mod-builtins" },
+      { key: "'__main__'", dotId: "dot-sysm-main", dotClass: "dot-mod", targetId: "target-mod-main", anchorId: "anchor-target-mod-main" },
+      { key: "'generator'", dotId: "dot-sysm-gen", dotClass: "dot-mod", targetId: "target-mod-gen", anchorId: "anchor-anchor-target-mod-gen" },
+      { key: "'example_9_to_14'", dotId: "dot-sysm-ex", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" }
+    ];
+
+    const STEPS = [
+      {
+        badge: "步驟 1 / 8・行程啟動",
+        title: "python new_test.py 啟動：左欄模組與 sys.modules，中欄 (__main__.__dict__)",
+        desc: "sys、sys.modules、builtins、__main__ 皆在最左欄；(__main__.__dict__) 在中間欄；箭頭精準指到「變數表示」左側。",
+        file: "new_test",
+        line: 0,
+        paused: {},
+        explain:
+          "箭頭終點對齊目標標題文字（如 <module 'sys'> 或 (__main__.__dict__)）左側。",
+        note: "滑鼠移到「●」圓點上，可高亮對應箭頭與目標物件。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main__'"],
+        extraModules: [],
+        rightObjs: [],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" }
+        ],
+        genLoaded: false,
+        genLoading: false,
+        genItems: [],
+        exLoaded: false,
+        exLoading: false,
+        exItems: [],
+        frames: [],
+        activeBoxes: ["dict-main", "target-sys"]
+      },
+      {
+        badge: "步驟 2 / 8・建立 generator 模組與 dict",
+        title: "from generator import ... → <module 'generator'> 在左欄，(generator.__dict__) 在中欄",
+        desc: "<module 'generator'> 位於左欄，其 __dict__ 指向中欄 (generator.__dict__)。",
+        file: "generator",
+        line: 0,
+        paused: { new_test: 0 },
+        explain:
+          "<module 'generator'> 的 __dict__ 指標指入中欄 (generator.__dict__) 左側。",
+        note: "new_test.py 第 1 行暫停等待 generator.py 完成載入。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          }
+        ],
+        rightObjs: [],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" }
+        ],
+        genLoaded: true,
+        genLoading: true,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" }
+        ],
+        exLoaded: false,
+        exLoading: false,
+        exItems: [],
+        frames: [],
+        activeBoxes: ["dict-generator", "target-sys"]
+      },
+      {
+        badge: "步驟 3 / 8・載入 example_9_to_14",
+        title: "import example_9_to_14 → 模組在左欄，(example_9_to_14.__dict__) 在中欄，函式在右欄",
+        desc: "各模組置於左欄，各 __dict__ 置於中欄，函式物件置於右欄。",
+        file: "example_9_to_14",
+        line: 2,
+        paused: { new_test: 0, generator: 0 },
+        explain:
+          "中欄的 '_helper' 與 'gen_example_9' 指標向右指入右欄函式標題左側。",
+        note: "函式物件維持精簡，不放底層屬性。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" }
+        ],
+        genLoaded: true,
+        genLoading: true,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [],
+        activeBoxes: ["dict-example"]
+      },
+      {
+        badge: "步驟 4 / 8・回到 generator.py",
+        title: "generator 綁定 'example_9_to_14'、'GENERATORS' 與 'export_exam_html_pair'",
+        desc: "被指的 dict 只保留淡色括號標記 (generator.__dict__['GENERATORS'])，不重複寫 dict。",
+        file: "generator",
+        line: 2,
+        paused: { new_test: 0 },
+        explain:
+          "'example_9_to_14' 指標向左指入左欄 <module 'example_9_to_14'> 標題左側；'GENERATORS' 與 'export_exam_html_pair' 向右指入右欄目標左側。",
+        note: "所有箭頭皆對齊目標字樣左側。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          {
+            id: "target-dict-gens",
+            anchorId: "anchor-target-dict-gens",
+            title: "(generator.__dict__['GENERATORS'])",
+            badge: "dict",
+            originCls: "origin-gen",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", dotId: "dot-gens-ex9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] },
+          { id: "target-fn-export", anchorId: "anchor-target-fn-export", title: "<function export_exam_html_pair>", badge: "function", slots: [] }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 },
+          { id: "a-gen-exmod", from: "dot-gen-exmod", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-gens", from: "dot-gen-gens", to: "target-dict-gens", anchor: "anchor-target-dict-gens", color: "#7c3aed", bend: 0.12 },
+          { id: "a-gens-ex9", from: "dot-gens-ex9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.1 },
+          { id: "a-gen-export", from: "dot-gen-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.14 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" }
+        ],
+        genLoaded: true,
+        genLoading: false,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" },
+          { key: "'example_9_to_14'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-exmod", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" },
+          { key: "'GENERATORS'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-gens", dotClass: "dot-dict", targetId: "target-dict-gens", anchorId: "anchor-target-dict-gens" },
+          { key: "'export_exam_html_pair'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [],
+        activeBoxes: ["dict-generator"]
+      },
+      {
+        badge: "步驟 5 / 8・回到 new_test.py",
+        title: "(__main__.__dict__) 綁定 'export_exam_html_pair' 與 'counts'",
+        desc: "counts 指向右欄 (__main__.__dict__['counts'])。",
+        file: "new_test",
+        line: 1,
+        paused: {},
+        explain:
+          "(__main__.__dict__) 的 'counts' 指標指入右欄 (__main__.__dict__['counts']) 左側。",
+        note: "準備執行第 3 行呼叫 export_exam_html_pair(counts)。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          {
+            id: "target-dict-gens",
+            anchorId: "anchor-target-dict-gens",
+            title: "(generator.__dict__['GENERATORS'])",
+            badge: "dict",
+            originCls: "origin-gen",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", dotId: "dot-gens-ex9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          {
+            id: "target-dict-counts",
+            anchorId: "anchor-target-dict-counts",
+            title: "(__main__.__dict__['counts'])",
+            badge: "dict",
+            originCls: "origin-main",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", val: "1" }
+            ]
+          },
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] },
+          { id: "target-fn-export", anchorId: "anchor-target-fn-export", title: "<function export_exam_html_pair>", badge: "function", slots: [] }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 },
+          { id: "a-gen-exmod", from: "dot-gen-exmod", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-gens", from: "dot-gen-gens", to: "target-dict-gens", anchor: "anchor-target-dict-gens", color: "#7c3aed", bend: 0.12 },
+          { id: "a-gens-ex9", from: "dot-gens-ex9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.1 },
+          { id: "a-gen-export", from: "dot-gen-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.14 },
+          { id: "a-main-export", from: "dot-main-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.12 },
+          { id: "a-main-counts", from: "dot-main-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#7c3aed", bend: 0.1 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" },
+          { key: "'export_exam_html_pair'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" },
+          { key: "'counts'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-counts", dotClass: "dot-dict", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" }
+        ],
+        genLoaded: true,
+        genLoading: false,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" },
+          { key: "'example_9_to_14'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-exmod", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" },
+          { key: "'GENERATORS'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-gens", dotClass: "dot-dict", targetId: "target-dict-gens", anchorId: "anchor-target-dict-gens" },
+          { key: "'export_exam_html_pair'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [],
+        activeBoxes: ["dict-main"]
+      },
+      {
+        badge: "步驟 6 / 8・呼叫出現 Frame",
+        title: "呼叫 export_exam_html_pair(counts) → 建立 frame",
+        desc: "下方 frame 的 counts 與 fn 指標指入目標標題左側。",
+        file: "generator",
+        line: 3,
+        paused: { new_test: 2 },
+        explain:
+          "frame 區域變數以「●」指入目標。",
+        note: "中欄只放各模組 __dict__，右欄放函式與容器物件。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          {
+            id: "target-dict-gens",
+            anchorId: "anchor-target-dict-gens",
+            title: "(generator.__dict__['GENERATORS'])",
+            badge: "dict",
+            originCls: "origin-gen",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", dotId: "dot-gens-ex9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          {
+            id: "target-dict-counts",
+            anchorId: "anchor-target-dict-counts",
+            title: "(__main__.__dict__['counts'])",
+            badge: "dict",
+            originCls: "origin-main",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", val: "1" }
+            ]
+          },
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] },
+          { id: "target-fn-export", anchorId: "anchor-target-fn-export", title: "<function export_exam_html_pair>", badge: "function", slots: [] }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 },
+          { id: "a-gen-exmod", from: "dot-gen-exmod", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-gens", from: "dot-gen-gens", to: "target-dict-gens", anchor: "anchor-target-dict-gens", color: "#7c3aed", bend: 0.12 },
+          { id: "a-gens-ex9", from: "dot-gens-ex9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.1 },
+          { id: "a-gen-export", from: "dot-gen-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.14 },
+          { id: "a-main-export", from: "dot-main-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.12 },
+          { id: "a-main-counts", from: "dot-main-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#7c3aed", bend: 0.1 },
+          { id: "a-fr0-counts", from: "dot-fr0-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#2563eb", bend: -0.14 },
+          { id: "a-fr0-fn", from: "dot-fr0-fn", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: -0.16 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" },
+          { key: "'export_exam_html_pair'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" },
+          { key: "'counts'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-counts", dotClass: "dot-dict", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" }
+        ],
+        genLoaded: true,
+        genLoading: false,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" },
+          { key: "'example_9_to_14'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-exmod", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" },
+          { key: "'GENERATORS'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-gens", dotClass: "dot-dict", targetId: "target-dict-gens", anchorId: "anchor-target-dict-gens" },
+          { key: "'export_exam_html_pair'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [
+          {
+            title: "export_exam_html_pair frame",
+            locals: [
+              { k: "counts", dotId: "dot-fr0-counts", dotClass: "dot-ptr", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" },
+              { k: "fn", dotId: "dot-fr0-fn", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          }
+        ],
+        activeBoxes: ["dict-generator", "frames-section"]
+      },
+      {
+        badge: "步驟 7 / 8・雙 Frame 並存",
+        title: "呼叫 fn(1) → 建立 gen_example_9 的 frame",
+        desc: "兩個 frame 並存，gen_example_9 區域變數 n 為 1。",
+        file: "example_9_to_14",
+        line: 3,
+        paused: { new_test: 2, generator: 4 },
+        explain:
+          "gen_example_9 frame 區域變數 n 為 1，準備呼叫 _helper()。",
+        note: "箭頭皆對齊目標字樣左側。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          {
+            id: "target-dict-gens",
+            anchorId: "anchor-target-dict-gens",
+            title: "(generator.__dict__['GENERATORS'])",
+            badge: "dict",
+            originCls: "origin-gen",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", dotId: "dot-gens-ex9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          {
+            id: "target-dict-counts",
+            anchorId: "anchor-target-dict-counts",
+            title: "(__main__.__dict__['counts'])",
+            badge: "dict",
+            originCls: "origin-main",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", val: "1" }
+            ]
+          },
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] },
+          { id: "target-fn-export", anchorId: "anchor-target-fn-export", title: "<function export_exam_html_pair>", badge: "function", slots: [] }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 },
+          { id: "a-gen-exmod", from: "dot-gen-exmod", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-gens", from: "dot-gen-gens", to: "target-dict-gens", anchor: "anchor-target-dict-gens", color: "#7c3aed", bend: 0.12 },
+          { id: "a-gens-ex9", from: "dot-gens-ex9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.1 },
+          { id: "a-gen-export", from: "dot-gen-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.14 },
+          { id: "a-main-export", from: "dot-main-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.12 },
+          { id: "a-main-counts", from: "dot-main-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#7c3aed", bend: 0.1 },
+          { id: "a-fr0-counts", from: "dot-fr0-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#2563eb", bend: -0.14 },
+          { id: "a-fr0-fn", from: "dot-fr0-fn", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: -0.16 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" },
+          { key: "'export_exam_html_pair'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" },
+          { key: "'counts'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-counts", dotClass: "dot-dict", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" }
+        ],
+        genLoaded: true,
+        genLoading: false,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" },
+          { key: "'example_9_to_14'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-exmod", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" },
+          { key: "'GENERATORS'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-gens", dotClass: "dot-dict", targetId: "target-dict-gens", anchorId: "anchor-target-dict-gens" },
+          { key: "'export_exam_html_pair'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [
+          {
+            title: "export_exam_html_pair frame",
+            locals: [
+              { k: "counts", dotId: "dot-fr0-counts", dotClass: "dot-ptr", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" },
+              { k: "fn", dotId: "dot-fr0-fn", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          {
+            title: "gen_example_9 frame",
+            locals: [
+              { k: "n", val: "1" }
+            ]
+          }
+        ],
+        activeBoxes: ["dict-example", "frames-section"]
+      },
+      {
+        badge: "步驟 8 / 8・返回與 Frame 回收",
+        title: "兩個 frame 銷毀；回傳 list（長度 1）解包給 q_file, a_file 會觸發 ValueError",
+        desc: "函式返回後 frame 銷毀；list 以虛框不塗色呈現。",
+        file: "new_test",
+        line: 2,
+        paused: {},
+        explain:
+          "frame 銷毀後對應指標消失；回傳的 list 只有 1 個元素，解包成兩個變數會觸發 ValueError。",
+        note: "可改為回傳兩個值，或只用一個變數接收。",
+        sysModKeys: ["'sys'", "'builtins'", "'__main'", "'generator'", "'example_9_to_14'"],
+        extraModules: [
+          {
+            id: "target-mod-gen",
+            anchorId: "anchor-target-mod-gen",
+            title: "<module 'generator'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'generator'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-gen-dict", dotClass: "dot-dict", targetId: "dict-generator", anchorId: "anchor-dict-generator" }
+            ]
+          },
+          {
+            id: "target-mod-ex",
+            anchorId: "anchor-target-mod-ex",
+            title: "<module 'example_9_to_14'>",
+            badge: "module",
+            slots: [
+              { boxClass: "attr-box", label: "__name__", val: "'example_9_to_14'" },
+              { boxClass: "attr-box", label: "__dict__", dotId: "dot-ex-dict", dotClass: "dot-dict", targetId: "dict-example", anchorId: "anchor-dict-example" }
+            ]
+          }
+        ],
+        rightObjs: [
+          {
+            id: "target-dict-gens",
+            anchorId: "anchor-target-dict-gens",
+            title: "(generator.__dict__['GENERATORS'])",
+            badge: "dict",
+            originCls: "origin-gen",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", dotId: "dot-gens-ex9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+            ]
+          },
+          {
+            id: "target-dict-counts",
+            anchorId: "anchor-target-dict-counts",
+            title: "(__main__.__dict__['counts'])",
+            badge: "dict",
+            originCls: "origin-main",
+            slots: [
+              { boxClass: "key-box", label: "'ex9'", val: "1" }
+            ]
+          },
+          { id: "target-fn-helper", anchorId: "anchor-target-fn-helper", title: "<function _helper>", badge: "function", slots: [] },
+          { id: "target-fn-gen9", anchorId: "anchor-target-fn-gen9", title: "<function gen_example_9>", badge: "function", slots: [] },
+          { id: "target-fn-export", anchorId: "anchor-target-fn-export", title: "<function export_exam_html_pair>", badge: "function", slots: [] },
+          {
+            id: "target-list-res",
+            anchorId: "anchor-target-list-res",
+            title: "list",
+            badge: "list",
+            ghostCard: true,
+            slots: [
+              { boxClass: "ghost-box", label: "len = 1", val: "解包 ValueError", ghostVal: true }
+            ]
+          }
+        ],
+        arrows: [
+          { id: "a-sys-mod", from: "dot-sys-modules", to: "target-sys-modules-dict", anchor: "anchor-target-sys-modules-dict", color: "#7c3aed", bend: 0.12 },
+          { id: "a-main-dict", from: "dot-main-dict", to: "dict-main", anchor: "anchor-dict-main", color: "#7c3aed", bend: -0.14 },
+          { id: "a-sysm-sys", from: "dot-sysm-sys", to: "target-sys", anchor: "anchor-target-sys", color: "#0284c7", bend: -0.16 },
+          { id: "a-sysm-builtins", from: "dot-sysm-builtins", to: "target-mod-builtins", anchor: "anchor-target-mod-builtins", color: "#0284c7", bend: 0.1 },
+          { id: "a-sysm-main", from: "dot-sysm-main", to: "target-mod-main", anchor: "anchor-target-mod-main", color: "#0284c7", bend: 0.14 },
+          { id: "a-sysm-gen", from: "dot-sysm-gen", to: "target-mod-gen", anchor: "anchor-target-mod-gen", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-dict", from: "dot-gen-dict", to: "dict-generator", anchor: "anchor-dict-generator", color: "#7c3aed", bend: -0.12 },
+          { id: "a-sysm-ex", from: "dot-sysm-ex", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-ex-dict", from: "dot-ex-dict", to: "dict-example", anchor: "anchor-dict-example", color: "#7c3aed", bend: -0.12 },
+          { id: "a-ex-helper", from: "dot-ex-helper", to: "target-fn-helper", anchor: "anchor-target-fn-helper", color: "#059669", bend: 0.1 },
+          { id: "a-ex-gen9", from: "dot-ex-gen9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.12 },
+          { id: "a-gen-exmod", from: "dot-gen-exmod", to: "target-mod-ex", anchor: "anchor-target-mod-ex", color: "#0284c7", bend: 0.14 },
+          { id: "a-gen-gens", from: "dot-gen-gens", to: "target-dict-gens", anchor: "anchor-target-dict-gens", color: "#7c3aed", bend: 0.12 },
+          { id: "a-gens-ex9", from: "dot-gens-ex9", to: "target-fn-gen9", anchor: "anchor-target-fn-gen9", color: "#059669", bend: 0.1 },
+          { id: "a-gen-export", from: "dot-gen-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.14 },
+          { id: "a-main-export", from: "dot-main-export", to: "target-fn-export", anchor: "anchor-target-fn-export", color: "#059669", bend: 0.12 },
+          { id: "a-main-counts", from: "dot-main-counts", to: "target-dict-counts", anchor: "anchor-target-dict-counts", color: "#7c3aed", bend: 0.1 }
+        ],
+        mainLoaded: true,
+        mainItems: [
+          { key: "'__name__'", val: "'__main__'" },
+          { key: "'export_exam_html_pair'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" },
+          { key: "'counts'", origin: "(__main__.__dict__)", originCls: "origin-main", dotId: "dot-main-counts", dotClass: "dot-dict", targetId: "target-dict-counts", anchorId: "anchor-target-dict-counts" }
+        ],
+        genLoaded: true,
+        genLoading: false,
+        genItems: [
+          { key: "'__name__'", val: "'generator'" },
+          { key: "'example_9_to_14'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-exmod", dotClass: "dot-mod", targetId: "target-mod-ex", anchorId: "anchor-target-mod-ex" },
+          { key: "'GENERATORS'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-gens", dotClass: "dot-dict", targetId: "target-dict-gens", anchorId: "anchor-target-dict-gens" },
+          { key: "'export_exam_html_pair'", origin: "(generator.__dict__)", originCls: "origin-gen", dotId: "dot-gen-export", dotClass: "dot-fn", targetId: "target-fn-export", anchorId: "anchor-target-fn-export" }
+        ],
+        exLoaded: true,
+        exLoading: false,
+        exItems: [
+          { key: "'__name__'", val: "'example_9_to_14'" },
+          { key: "'_helper'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-helper", dotClass: "dot-fn", targetId: "target-fn-helper", anchorId: "anchor-target-fn-helper" },
+          { key: "'gen_example_9'", origin: "(example_9_to_14.__dict__)", originCls: "origin-ex", dotId: "dot-ex-gen9", dotClass: "dot-fn", targetId: "target-fn-gen9", anchorId: "anchor-target-fn-gen9" }
+        ],
+        frames: [],
+        activeBoxes: ["dict-main"]
+      }
+    ];
+
+    let stepIdx = 0;
+    let activeTab = "new_test";
+
+    function switchTab(tab) {
+      if (!CODE_FILES[tab]) return;
+      activeTab = tab;
+      render();
+    }
+
+    function nextStep() {
+      if (stepIdx < STEPS.length - 1) {
+        stepIdx += 1;
+        activeTab = STEPS[stepIdx].file;
+        render();
+      }
+    }
+
+    function prevStep() {
+      if (stepIdx > 0) {
+        stepIdx -= 1;
+        activeTab = STEPS[stepIdx].file;
+        render();
+      }
+    }
+
+    function resetStep() {
+      stepIdx = 0;
+      activeTab = STEPS[0].file;
+      render();
+    }
+
+    function esc(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function setFocus(targetId, arrowId, on) {
+      if (targetId) {
+        const el = document.getElementById(targetId);
+        if (el) el.classList.toggle("highlighted", on);
+      }
+      if (arrowId) {
+        const pathEl = document.getElementById(arrowId);
+        if (pathEl) {
+          pathEl.setAttribute("stroke-width", on ? "3.2" : "1.85");
+          pathEl.setAttribute("opacity", on ? "1" : "0.85");
+        }
+      }
+    }
+
+    function renderDictItems(containerId, items, emptyText) {
+      const el = document.getElementById(containerId);
+      if (!items || !items.length) {
+        el.innerHTML = `<div class="text-xs text-slate-400 italic">${esc(emptyText)}</div>`;
+        return;
+      }
+      el.innerHTML = items
+        .map((it) => {
+          const leftHtml = `
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="key-box">${esc(it.key)}</span>
+            </div>
+          `;
+          if (it.dotId) {
+            return `
+              <div class="slot-row"
+                   onmouseenter="setFocus('${esc(it.targetId)}', 'arrow-${esc(it.dotId)}', true)"
+                   onmouseleave="setFocus('${esc(it.targetId)}', 'arrow-${esc(it.dotId)}', false)">
+                ${leftHtml}
+                <button id="${esc(it.dotId)}" type="button" class="ptr-dot-btn ${esc(it.dotClass || "dot-ptr")}" aria-label="指標"></button>
+              </div>
+            `;
+          }
+          const rightCls = it.ghostVal ? "ghost-box" : "key-box";
+          return `
+            <div class="slot-row">
+              ${leftHtml}
+              <span class="${rightCls}">${esc(it.val)}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function renderSysModules(activeKeys) {
+      const box = document.getElementById("sys-modules-rows");
+      const rows = ALL_SYS_MOD_ENTRIES.filter((entry) => activeKeys.includes(entry.key));
+      box.innerHTML = rows
+        .map(
+          (r) => `
+          <div class="slot-row"
+               onmouseenter="setFocus('${esc(r.targetId)}', 'arrow-${esc(r.dotId)}', true)"
+               onmouseleave="setFocus('${esc(r.targetId)}', 'arrow-${esc(r.dotId)}', false)">
+            <span class="key-box">${esc(r.key)}</span>
+            <button id="${esc(r.dotId)}" type="button" class="ptr-dot-btn ${esc(r.dotClass)}" aria-label="指標"></button>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    function renderObjectCards(containerId, list, emptyText) {
+      const el = document.getElementById(containerId);
+      if (!list || !list.length) {
+        el.innerHTML = `<div class="text-slate-400 italic py-1">${esc(emptyText)}</div>`;
+        return;
+      }
+      el.innerHTML = list
+        .map((ho) => {
+          const cardCls = ho.ghostCard ? "heap-card space-y-1.5 border-dashed" : "heap-card space-y-1.5";
+          const titleCls = ho.originCls
+            ? `origin-tag ${esc(ho.originCls)} font-bold`
+            : "font-bold text-slate-900 text-xs";
+          const slotsHtml = (ho.slots || [])
+            .map((sl) => {
+              if (sl.dotId) {
+                return `
+                  <div class="slot-row"
+                       onmouseenter="setFocus('${esc(sl.targetId)}', 'arrow-${esc(sl.dotId)}', true)"
+                       onmouseleave="setFocus('${esc(sl.targetId)}', 'arrow-${esc(sl.dotId)}', false)">
+                    <span class="${esc(sl.boxClass || "key-box")}">${esc(sl.label)}</span>
+                    <button id="${esc(sl.dotId)}" type="button" class="ptr-dot-btn ${esc(sl.dotClass || "dot-ptr")}" aria-label="指標"></button>
+                  </div>
+                `;
+              }
+              const rCls = sl.ghostVal ? "ghost-box" : "key-box";
+              return `
+                <div class="slot-row">
+                  <span class="${esc(sl.boxClass || "attr-box")}">${esc(sl.label)}</span>
+                  <span class="${rCls}">${esc(sl.val)}</span>
+                </div>
+              `;
+            })
+            .join("");
+
+          return `
+            <div id="${esc(ho.id)}" class="${cardCls}">
+              <div class="flex items-center justify-between gap-1.5 border-b border-slate-100 pb-1">
+                <span id="${esc(ho.anchorId || "")}" class="${titleCls}">${esc(ho.title)}</span>
+                <span class="text-[10px] font-mono text-slate-500">${esc(ho.badge || "")}</span>
+              </div>
+              ${slotsHtml ? `<div class="space-y-1">${slotsHtml}</div>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // 一律指到「變數表示」字樣（anchor）的左側，並沿終點切線指入
+    function drawArrows(arrows) {
+      const stage = document.getElementById("canvas-stage");
+      const svg = document.getElementById("arrow-svg");
+      const layer = document.getElementById("arrow-layer");
+      const stageRect = stage.getBoundingClientRect();
+      svg.setAttribute("viewBox", `0 0 ${Math.max(1, stageRect.width)} ${Math.max(1, stageRect.height)}`);
+      layer.innerHTML = "";
+
+      if (!arrows || !arrows.length) return;
+
+      arrows.forEach((ar, idx) => {
+        const fromEl = document.getElementById(ar.from);
+        const anchorEl = (ar.anchor && document.getElementById(ar.anchor)) || document.getElementById(ar.to);
+        if (!fromEl || !anchorEl) return;
+
+        const fr = fromEl.getBoundingClientRect();
+        const tr = anchorEl.getBoundingClientRect();
+
+        const x0 = fr.left + fr.width / 2 - stageRect.left;
+        const y0 = fr.top + fr.height / 2 - stageRect.top;
+
+        // 目標點為「變數表示」字樣左側
+        const x2 = tr.left - stageRect.left - 3;
+        const y2 = tr.top + tr.height / 2 - stageRect.top;
+
+        const goingRight = x2 >= x0;
+        const spanX = Math.abs(x2 - x0);
+        const ctrlPull = Math.max(32, Math.min(95, spanX * 0.38)) * (goingRight ? 1 : -1);
+        const dyOffset = (ar.bend || 0.12) * (y2 - y0 || 45) + ((idx % 3) - 1) * 7;
+
+        const cx = x0 + ctrlPull;
+        const cy = (y0 + y2) * 0.5 + dyOffset;
+
+        const tx = x2 - cx;
+        const ty = y2 - cy;
+        const angleDeg = (Math.atan2(ty, tx) * 180) / Math.PI;
+
+        const d = `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        const color = ar.color || "#2563eb";
+        const pathId = `arrow-${ar.from}`;
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("id", pathId);
+        path.setAttribute("d", d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        path.setAttribute("stroke-width", "1.8");
+        path.setAttribute("opacity", "0.85");
+        path.setAttribute("stroke-linecap", "round");
+        layer.appendChild(path);
+
+        const headLen = 8.5;
+        const headHalf = 4.2;
+        const arrowHead = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+        arrowHead.setAttribute("points", `0,0 ${-headLen},${-headHalf} ${-headLen},${headHalf}`);
+        arrowHead.setAttribute("fill", color);
+        arrowHead.setAttribute("transform", `translate(${x2.toFixed(1)}, ${y2.toFixed(1)}) rotate(${angleDeg.toFixed(2)})`);
+        layer.appendChild(arrowHead);
+      });
+    }
+
+    function render() {
+      const s = STEPS[stepIdx];
+
+      document.getElementById("step-badge").textContent = s.badge;
+      document.getElementById("step-title").textContent = s.title;
+      document.getElementById("step-desc").textContent = s.desc;
+      document.getElementById("step-counter").textContent = `步驟 ${stepIdx + 1} / ${STEPS.length}`;
+      document.getElementById("btn-prev").disabled = stepIdx === 0;
+      document.getElementById("btn-next").disabled = stepIdx === STEPS.length - 1;
+      document.getElementById("step-explain").textContent = s.explain;
+      document.getElementById("step-note").textContent = s.note;
+
+      Object.keys(CODE_FILES).forEach((k) => {
+        const btn = document.getElementById(`tab-${k}`);
+        const dot = document.getElementById(`dot-${k}`);
+        const selected = k === activeTab;
+        btn.className = selected
+          ? "px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-white text-slate-900 border border-slate-200 shadow-xs cursor-pointer transition"
+          : "px-3 py-1.5 rounded-lg text-xs font-mono font-medium text-slate-600 hover:text-slate-900 cursor-pointer transition";
+
+        dot.className = "inline-block w-2 h-2 rounded-full mr-1 ";
+        if (k === s.file) dot.className += "bg-amber-500";
+        else if (s.paused && s.paused[k] !== undefined) dot.className += "bg-blue-500";
+        else dot.className += "bg-slate-300";
+      });
+
+      const fObj = CODE_FILES[activeTab];
+      document.getElementById("code-file-label").textContent = fObj.label;
+      const execBadge = document.getElementById("code-exec-badge");
+      const isHere = activeTab === s.file;
+      const pausedLine = s.paused && s.paused[activeTab] !== undefined ? s.paused[activeTab] : null;
+
+      if (isHere) {
+        execBadge.textContent = "▶ 目前執行中";
+        execBadge.className = "text-[11px] font-mono px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300";
+      } else if (pausedLine !== null) {
+        execBadge.textContent = "⏸ 暫停等待中";
+        execBadge.className = "text-[11px] font-mono px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-300";
+      } else {
+        execBadge.textContent = "檢視中";
+        execBadge.className = "text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200";
+      }
+
+      document.getElementById("code-box").innerHTML = fObj.lines
+        .map((line, idx) => {
+          const isNow = isHere && idx === s.line;
+          const isPaused = !isNow && pausedLine === idx;
+          const cls = ["code-row", isNow ? "now" : "", isPaused ? "paused" : ""].filter(Boolean).join(" ");
+          const ptr = isNow ? '<span class="text-amber-600 font-bold">▶</span>' : isPaused ? '<span class="text-blue-600 font-bold">⏸</span>' : "";
+          return `
+            <div class="${cls}">
+              <span class="text-[11px] font-mono text-slate-400 text-right pr-2 select-none">${idx + 1}</span>
+              <span class="text-xs select-none">${ptr}</span>
+              <code class="font-mono text-slate-800 whitespace-pre">${esc(line)}</code>
+            </div>
+          `;
+        })
+        .join("");
+
+      renderSysModules(s.sysModKeys || []);
+      renderObjectCards("left-extra-modules", s.extraModules, "");
+      renderObjectCards("right-heap-box", s.rightObjs, "尚無函式或容器物件");
+
+      renderDictItems("main-dict-items", s.mainItems, "尚未建立");
+      renderDictItems("generator-dict-items", s.genItems, "尚未載入");
+      renderDictItems("example-dict-items", s.exItems, "尚未載入");
+
+      const genDict = document.getElementById("dict-generator");
+      genDict.classList.toggle("dimmed", !s.genLoaded);
+      document.getElementById("gen-status-tag").textContent = !s.genLoaded ? "未載入" : s.genLoading ? "載入中" : "已載入";
+      document.getElementById("gen-status-tag").className =
+        "text-[10px] font-mono px-1.5 py-0.5 rounded border " +
+        (!s.genLoaded
+          ? "border-slate-200 text-slate-400"
+          : s.genLoading
+          ? "border-amber-300 text-amber-800"
+          : "border-emerald-300 text-emerald-800");
+
+      const exDict = document.getElementById("dict-example");
+      exDict.classList.toggle("dimmed", !s.exLoaded);
+      document.getElementById("ex-status-tag").textContent = !s.exLoaded ? "未載入" : "已載入";
+      document.getElementById("ex-status-tag").className =
+        "text-[10px] font-mono px-1.5 py-0.5 rounded border " +
+        (!s.exLoaded ? "border-slate-200 text-slate-400" : "border-emerald-300 text-emerald-800");
+
+      ["dict-main", "dict-generator", "dict-example", "target-sys"].forEach((id) => {
+        document.getElementById(id).classList.toggle("active-box", (s.activeBoxes || []).includes(id));
+      });
+
+      const framesGrid = document.getElementById("frames-grid");
+      document.getElementById("active-frame-count").textContent =
+        s.frames.length ? `目前存在 ${s.frames.length} 個作用中 frame` : "目前沒有執行中的 frame";
+
+      if (!s.frames.length) {
+        framesGrid.innerHTML = `
+          <div class="md:col-span-2 rounded-md border border-dashed border-slate-300 p-3 text-xs text-slate-500">
+            目前沒有作用中的 <code class="text-slate-700">frame</code>。
+          </div>
+        `;
+      } else {
+        framesGrid.innerHTML = s.frames
+          .map(
+            (fr) => `
+            <div class="frame-box space-y-1.5">
+              <div class="flex items-center justify-between gap-2 pb-1 border-b border-emerald-200">
+                <span class="text-xs sm:text-sm font-bold font-mono text-emerald-950">${esc(fr.title)}</span>
+              </div>
+              ${fr.locals
+                .map((loc) => {
+                  if (loc.dotId) {
+                    return `
+                      <div class="slot-row"
+                           onmouseenter="setFocus('${esc(loc.targetId)}', 'arrow-${esc(loc.dotId)}', true)"
+                           onmouseleave="setFocus('${esc(loc.targetId)}', 'arrow-${esc(loc.dotId)}', false)">
+                        <span class="key-box">${esc(loc.k)}</span>
+                        <button id="${esc(loc.dotId)}" type="button" class="ptr-dot-btn ${esc(loc.dotClass || "dot-ptr")}" aria-label="指標"></button>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <div class="slot-row">
+                      <span class="key-box">${esc(loc.k)}</span>
+                      <span class="key-box">${esc(loc.val)}</span>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          )
+          .join("");
+      }
+
+      requestAnimationFrame(() => drawArrows(s.arrows || []));
+    }
+
+    window.addEventListener("resize", () => {
+      if (STEPS[stepIdx]) drawArrows(STEPS[stepIdx].arrows || []);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") nextStep();
+      else if (e.key === "ArrowLeft") prevStep();
+    });
+
+    window.addEventListener("load", render);
+  </script>
+</body>
+</html>
